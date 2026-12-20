@@ -1,7 +1,6 @@
 """Train an MNIST CNN and log the run, best model, and test metrics to DagsHub."""
 
 import csv
-import math
 import random
 from pathlib import Path
 
@@ -11,7 +10,6 @@ import mlflow
 import numpy as np
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from torch.utils.data import DataLoader, TensorDataset, random_split
 
 
@@ -149,7 +147,6 @@ def main():
             train_loss_sum = 0.0
             train_correct = 0
             train_total = 0
-            train_squared_error_sum = 0.0
 
             for batch_index, (images, labels) in enumerate(train_loader, start=1):
                 images, labels = images.to(device), labels.to(device)
@@ -164,9 +161,6 @@ def main():
                 batch_correct = (outputs.argmax(dim=1) == labels).sum().item()
                 train_correct += batch_correct
                 train_total += count
-                probabilities = torch.softmax(outputs.detach(), dim=1)
-                one_hot_labels = F.one_hot(labels, num_classes=10).float()
-                train_squared_error_sum += ((probabilities - one_hot_labels) ** 2).sum().item()
 
                 global_step += 1
                 if global_step % LOG_EVERY_N_STEPS == 0 or batch_index == len(train_loader):
@@ -178,13 +172,11 @@ def main():
 
             train_loss = train_loss_sum / train_total
             train_accuracy = 100.0 * train_correct / train_total
-            train_probability_rmse = math.sqrt(train_squared_error_sum / (train_total * 10))
 
             model.eval()
             val_loss_sum = 0.0
             val_correct = 0
             val_total = 0
-            val_squared_error_sum = 0.0
             with torch.no_grad():
                 for images, labels in val_loader:
                     images, labels = images.to(device), labels.to(device)
@@ -194,23 +186,17 @@ def main():
                     val_loss_sum += loss.item() * count
                     val_correct += (outputs.argmax(dim=1) == labels).sum().item()
                     val_total += count
-                    probabilities = torch.softmax(outputs, dim=1)
-                    one_hot_labels = F.one_hot(labels, num_classes=10).float()
-                    val_squared_error_sum += ((probabilities - one_hot_labels) ** 2).sum().item()
 
             val_loss = val_loss_sum / val_total
             val_accuracy = 100.0 * val_correct / val_total
-            val_probability_rmse = math.sqrt(val_squared_error_sum / (val_total * 10))
             scheduler.step(val_loss)
             lr_next = optimizer.param_groups[0]["lr"]
 
             mlflow.log_metrics({
                 "train_loss": train_loss,
                 "train_accuracy": train_accuracy,
-                "train_probability_rmse": train_probability_rmse,
                 "val_loss": val_loss,
                 "val_accuracy": val_accuracy,
-                "val_probability_rmse": val_probability_rmse,
                 "learning_rate_used": lr_used,
                 "learning_rate_next": lr_next,
             }, step=epoch + 1)
@@ -234,7 +220,6 @@ def main():
         test_loss_sum = 0.0
         test_correct = 0
         test_total = 0
-        test_squared_error_sum = 0.0
         with torch.no_grad():
             for images, labels in test_loader:
                 images, labels = images.to(device), labels.to(device)
@@ -244,19 +229,14 @@ def main():
                 test_loss_sum += loss.item() * count
                 test_correct += (outputs.argmax(dim=1) == labels).sum().item()
                 test_total += count
-                probabilities = torch.softmax(outputs, dim=1)
-                one_hot_labels = F.one_hot(labels, num_classes=10).float()
-                test_squared_error_sum += ((probabilities - one_hot_labels) ** 2).sum().item()
 
         test_loss = test_loss_sum / test_total
         test_accuracy = 100.0 * test_correct / test_total
-        test_probability_rmse = math.sqrt(test_squared_error_sum / (test_total * 10))
         mlflow.log_params({"best_epoch": best_epoch})
         mlflow.log_metrics({
             "best_val_accuracy_final": best_val_accuracy,
             "test_loss": test_loss,
             "test_accuracy": test_accuracy,
-            "test_probability_rmse": test_probability_rmse,
         })
         mlflow.log_artifact(str(best_model_path), artifact_path="best_model")
 
@@ -265,7 +245,6 @@ def main():
         with results_path.open("a", newline="", encoding="utf-8") as file:
             writer = csv.DictWriter(file, fieldnames=[
                 "run_id", "best_epoch", "best_val_accuracy", "test_loss", "test_accuracy",
-                "test_probability_rmse",
             ])
             if write_header:
                 writer.writeheader()
@@ -275,7 +254,6 @@ def main():
                 "best_val_accuracy": f"{best_val_accuracy:.4f}",
                 "test_loss": f"{test_loss:.6f}",
                 "test_accuracy": f"{test_accuracy:.4f}",
-                "test_probability_rmse": f"{test_probability_rmse:.6f}",
             })
         mlflow.log_artifact(str(results_path), artifact_path="test_results")
 
