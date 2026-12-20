@@ -47,24 +47,33 @@ class MNIST_CNN(nn.Module):
         return self.classifier(self.features(x))
 
 
-def find_mnist_dir(project_root: Path) -> Path:
+def find_mnist_files(project_root: Path) -> dict[str, Path]:
+    filename_options = {
+        "train_images": ("train-images.idx3-ubyte", "train-images-idx3-ubyte"),
+        "train_labels": ("train-labels.idx1-ubyte", "train-labels-idx1-ubyte"),
+        "test_images": ("t10k-images.idx3-ubyte", "t10k-images-idx3-ubyte"),
+        "test_labels": ("t10k-labels.idx1-ubyte", "t10k-labels-idx1-ubyte"),
+    }
     candidates = [project_root / "dataset" / "MNIST"]
     kaggle_input = Path("/kaggle/input")
     if kaggle_input.exists():
-        candidates.extend(p.parent for p in kaggle_input.rglob("train-images.idx3-ubyte"))
+        for filename in filename_options["train_images"]:
+            candidates.extend(p.parent for p in kaggle_input.rglob(filename))
 
-    required = (
-        "train-images.idx3-ubyte",
-        "train-labels.idx1-ubyte",
-        "t10k-images.idx3-ubyte",
-        "t10k-labels.idx1-ubyte",
-    )
     for directory in candidates:
-        if all((directory / name).is_file() for name in required):
-            return directory
+        found = {}
+        for key, alternatives in filename_options.items():
+            match = next((directory / name for name in alternatives
+                          if (directory / name).is_file()), None)
+            if match is None:
+                break
+            found[key] = match
+        if len(found) == len(filename_options):
+            return found
     raise FileNotFoundError(
         "MNIST IDX files were not found. Add a Kaggle Dataset containing the four "
-        "uncompressed IDX files, or place them in dataset/MNIST."
+        "uncompressed IDX files, or place them in dataset/MNIST. Filenames may use "
+        "either a dot or hyphen before idx."
     )
 
 
@@ -74,11 +83,11 @@ def main():
     np.random.seed(SEED)
     torch.manual_seed(SEED)
 
-    mnist_dir = find_mnist_dir(project_root)
-    train_images = idx2numpy.convert_from_file(str(mnist_dir / "train-images.idx3-ubyte"))
-    train_labels = idx2numpy.convert_from_file(str(mnist_dir / "train-labels.idx1-ubyte"))
-    test_images = idx2numpy.convert_from_file(str(mnist_dir / "t10k-images.idx3-ubyte"))
-    test_labels = idx2numpy.convert_from_file(str(mnist_dir / "t10k-labels.idx1-ubyte"))
+    mnist_files = find_mnist_files(project_root)
+    train_images = idx2numpy.convert_from_file(str(mnist_files["train_images"]))
+    train_labels = idx2numpy.convert_from_file(str(mnist_files["train_labels"]))
+    test_images = idx2numpy.convert_from_file(str(mnist_files["test_images"]))
+    test_labels = idx2numpy.convert_from_file(str(mnist_files["test_labels"]))
 
     x_train = torch.tensor(train_images, dtype=torch.float32).unsqueeze(1) / 255.0
     y_train = torch.tensor(train_labels, dtype=torch.long)
