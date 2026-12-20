@@ -28,6 +28,7 @@ dist/
 *.bin
 *.hex
 *.bit
+*.pth
 *.jou
 *.log
 *.wdb
