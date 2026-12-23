@@ -1,70 +1,45 @@
-# BNN_ESP_FPGA
+# BNN ESP32 FPGA
 
-Design and Hardware Acceleration of Binary Neural Networks on ESP32 and FPGA Platforms
+This project trains a CNN for handwritten digit recognition with MNIST, evaluates it in FP32, and compares the trained checkpoint with 8-bit post-training fake-quantization modes.
 
-## BNN trên ESP32 và FPGA
+## Project workflow
 
-Dự án hướng tới nhận dạng chữ số viết tay bằng mạng nơ-ron nhị phân (BNN), với quy trình từ xử lý ảnh và huấn luyện đến triển khai trên ESP8266, ESP32 và FPGA.
+### 1. Train the CNN and evaluate FP32
 
-## Cấu trúc
+Open `training/train.ipynb` and run the setup, data-loading, model, and parameter cells. In `# Parameters for training`, choose which stages to run:
+
+```python
+train_enable = True
+test_fp32_enable = True
+test_weight_int8_enable = False
+test_weight_activation_int8_enable = False
+```
+
+The training cell runs only when `train_enable` is `True`. The FP32 test cell runs only when `test_fp32_enable` is `True`. The best validation checkpoint is saved to `best model/mnist_cnn_best.pth` under the project root. When training is disabled, test cells load this existing checkpoint.
+
+### 2. Evaluate 8-bit post-training quantization
+
+Run the shared `quantize_dequantize` helper cell before either quantized evaluation cell. Enable one or both quantized test flags, then run the corresponding cells:
+
+- `test_weight_int8_enable`: quantizes the weights and biases of every `Conv2d` and `Linear` layer. Inputs and activations stay FP32.
+- `test_weight_activation_int8_enable`: quantizes those weights and biases, the input image, activations after ReLU, and final logits.
+
+Weights and biases use signed 8-bit fake quantization (`-127..127`). Non-negative image and post-ReLU activations use unsigned 8-bit fake quantization (`0..255`). Final logits use signed 8-bit fake quantization.
+
+These cells use post-training fake quantization: they quantize and dequantize values to simulate 8-bit rounding, then run the calculations in FP32. They do not perform Quantization-Aware Training (QAT), convert the network to integer operators, or measure real INT8 hardware speed or memory use.
+
+Each quantized evaluation reports test loss and accuracy, the number and percentage of predictions that differ from the FP32 checkpoint, and logs the metrics and quantization mode to DagsHub through MLflow. Quantization can occasionally improve test accuracy; compare both accuracy and changed predictions against the FP32 result.
+
+### 3. Run FP32 inference on an image
+
+Run `inference/inference.ipynb` to load the trained FP32 checkpoint and predict a handwritten digit. The input image is converted to grayscale, resized to 28 ? 28 pixels, scaled to the [0, 1] range, and passed to the model as a tensor with shape `[1, 1, 28, 28]`. The notebook displays scores for digit classes 0?9 and the predicted digit.
+
+## Comparison
+
+Compare FP32 and quantized evaluation on the same test set and checkpoint:
 
 ```text
-dataset/                 Dữ liệu MNIST và chữ viết tay tự thu thập
-preprocessing/            Chụp ảnh, xử lý ảnh và truyền dữ liệu nối tiếp
-training/                 Định nghĩa, huấn luyện, đánh giá và xuất mô hình
-exported_model/           Trọng số và cấu hình dùng trên thiết bị
-ESP8266/                  Firmware và thư viện BNN cho ESP8266
-ESP32/                    Firmware và mã BNN cho ESP32
-FPGA/                     Mô-đun Verilog và testbench
-experiments/               Kết quả accuracy, latency và memory dạng CSV
+Accuracy change (percentage points) = quantized accuracy (%) - FP32 accuracy (%)
 ```
 
-## Bắt đầu
-
-1. Cài Python 3.10 trở lên và Git.
-2. Tạo môi trường ảo: `python -m venv .venv`
-3. Kích hoạt môi trường, sau đó cài thư viện theo `requirements.txt` (sẽ bổ sung khi chốt framework và phần cứng camera).
-4. Đưa dữ liệu vào `dataset/`, huấn luyện bằng `training/train.py`, rồi xuất trọng số bằng `training/export_model.py`.
-5. Mở firmware tương ứng trong Arduino IDE hoặc PlatformIO. Các mã nguồn hiện tại là khung ban đầu và chưa có phần triển khai.
-
-## Theo dõi dữ liệu bằng DagsHub và DVC
-
-Khởi tạo Git nếu repo chưa có `.git`, tạo repository trên GitHub, rồi tạo/import repository cùng tên trên DagsHub. Liên kết GitHub trong phần cài đặt DagsHub nếu muốn đồng bộ mã nguồn. Cấu hình DVC remote cục bộ bằng thông tin ở trang **Remote → Data → DVC** của repository. Không đưa token hay mật khẩu vào Git.
-
-Ví dụ với DagsHub Storage (thay `<owner>` và `<repo>` bằng giá trị thật):
-
-```bash
-git init
-git add .
-git commit -m "Initial project structure"
-pip install 'dvc[s3]'
-dvc init
-dvc remote add --local origin https://dagshub.com/<owner>/<repo>.dvc
-dvc remote modify --local origin auth basic
-dvc remote modify --local origin user <owner>
-dvc remote modify --local origin ask_password true
-```
-
-Khi dữ liệu đã được thêm vào các thư mục dataset và DVC đã khởi tạo, theo dõi dữ liệu rồi đẩy lên remote:
-
-```bash
-dvc add dataset/MNIST
-dvc add dataset/Custom_Handwriting
-git add dataset/*.dvc .gitignore
-git commit -m "Track datasets with DVC"
-dvc push
-```
-
-Khi clone dự án, cài DVC, chạy `dvc pull` để lấy dữ liệu. Chi tiết thiết lập tùy cấu hình DVC Storage của repo, hãy ưu tiên các lệnh DagsHub hiển thị cho repo của bạn.
-
-## GitHub
-
-Workflow trong `.github/workflows/python.yml` kiểm tra cú pháp Python khi có push hoặc pull request. Dùng GitHub **Add file → Create new file** hoặc `git remote add origin ...` để liên kết repository sau khi tạo repo GitHub.
-
-## Kết quả thí nghiệm
-
-Các file trong `experiments/` lưu số liệu dạng CSV. Nên ghi rõ tên phiên bản mô hình, tập đánh giá, board, tần số xung và cách đo latency để so sánh có ý nghĩa.
-
-## Giấy phép
-
-Chưa chọn giấy phép. Hãy thêm `LICENSE` trước khi công bố nếu muốn quy định cách người khác sử dụng mã nguồn.
+A negative result means accuracy decreased; a positive result means it increased. The changed-prediction count helps explain cases where aggregate accuracy stays the same.
